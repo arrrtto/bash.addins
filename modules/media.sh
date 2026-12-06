@@ -2,7 +2,7 @@
 
 # Media module
 MODULE_NAME="media"
-MODULE_VERSION="1.2"
+MODULE_VERSION="1.3"
 MODULE_DESCRIPTION="Audio/video/image processing functions"
 
 
@@ -158,6 +158,249 @@ function audiosync() {
 
 
 
+
+# ------------ VIDEO FILES ---------------------
+
+function videocut() {
+# videocut
+# Remove a section from the middle of a video.
+#
+# Usage:
+#   videocut video.mp4 START END [output.mp4]
+#
+# Example:
+#   videocut video.mp4 00:42:10 00:43:27
+
+    local input="$1"
+    local start="$2"
+    local end="$3"
+    local output="${4:-cut_${input##*/}}"
+
+    [[ $# -lt 3 ]] && {
+        echo "Remove a section from the middle of a video."
+        echo "Usage: videocut <video> <start> <end> [output]"
+        return 1
+    }
+
+    [[ -f "$input" ]] || {
+        echo "ERROR: File not found: $input"
+        return 1
+    }
+
+    local tmp
+    tmp=$(mktemp -d) || return 1
+
+    echo "Removing $start -> $end from:"
+    echo "  $input"
+
+    ffmpeg -hide_banner -loglevel error -y \
+        -i "$input" -t "$start" \
+        -c copy "$tmp/before.mp4" || {
+            rm -rf "$tmp"
+            return 1
+        }
+
+    ffmpeg -hide_banner -loglevel error -y \
+        -ss "$end" -i "$input" \
+        -c copy "$tmp/after.mp4" || {
+            rm -rf "$tmp"
+            return 1
+        }
+
+    printf "file '%s'\nfile '%s'\n" \
+        "$tmp/before.mp4" \
+        "$tmp/after.mp4" > "$tmp/join.txt"
+
+    ffmpeg -hide_banner -loglevel error -y \
+        -f concat -safe 0 \
+        -i "$tmp/join.txt" \
+        -c copy "$output"
+
+    local rc=$?
+    rm -rf "$tmp"
+
+    (( rc == 0 )) && echo "✓ Created: $output"
+    return "$rc"
+}
+
+
+function videojoin() {
+# videojoin
+# Join two or more compatible video files without re-encoding.
+#
+# Usage:
+#   videojoin part1.mp4 part2.mp4 final.mp4
+#
+# Last argument = output file
+# Everything before it = input files
+
+    [[ $# -lt 3 ]] && {
+        echo "Join two or more compatible video files without re-encoding."
+        echo "Usage: videojoin <part1> <part2> [...] <output>"
+        return 1
+    }
+
+    local args=("$@")
+    local count=$#
+    local output="${args[$((count-1))]}"
+    local tmp
+    tmp=$(mktemp -d) || return 1
+
+    local list="$tmp/join.txt"
+    : > "$list"
+
+    local i file abs
+
+    for ((i=0; i<count-1; i++)); do
+        file="${args[$i]}"
+
+        [[ -f "$file" ]] || {
+            echo "ERROR: File not found: $file"
+            rm -rf "$tmp"
+            return 1
+        }
+
+        abs=$(realpath "$file")
+        printf "file '%s'\n" "$abs" >> "$list"
+    done
+
+    echo "Joining $((count-1)) videos..."
+
+    ffmpeg -hide_banner -loglevel error -y \
+        -f concat -safe 0 \
+        -i "$list" \
+        -c copy "$output"
+
+    local rc=$?
+    rm -rf "$tmp"
+
+    (( rc == 0 )) && echo "✓ Created: $output"
+    return "$rc"
+}
+
+
+function videotrim() {
+# videotrim
+# Keep only a selected section of a video.
+#
+# Usage:
+#   videotrim video.mp4 START END [output.mp4]
+#
+# Example:
+#   videotrim video.mp4 00:10:00 00:20:00
+    local input="$1"
+    local start="$2"
+    local end="$3"
+    local output="${4:-trim_${input##*/}}"
+
+    [[ $# -lt 3 ]] && {
+        echo "Keep only a selected section of a video."
+        echo "Usage: videotrim <video> <start> <end> [output]"
+        return 1
+    }
+
+    [[ -f "$input" ]] || {
+        echo "ERROR: File not found: $input"
+        return 1
+    }
+
+    echo "Keeping $start -> $end from:"
+    echo "  $input"
+
+    ffmpeg -hide_banner -loglevel error -y \
+        -ss "$start" -to "$end" \
+        -i "$input" \
+        -c copy "$output"
+
+    local rc=$?
+
+    (( rc == 0 )) && echo "✓ Created: $output"
+    return "$rc"
+}
+
+
+function videoreplace() {
+# videoreplace
+# Replace everything after a timestamp with another video.
+#
+# Usage:
+#   videoreplace video.mp4 CUTPOINT new_ending.mp4 [output.mp4]
+#
+# Example:
+#   videoreplace video.mp4 01:20:00 new_ending.mp4
+    local input="$1"
+    local cut="$2"
+    local ending="$3"
+    local output="${4:-replaced_${input##*/}}"
+
+    [[ $# -lt 3 ]] && {
+        echo "Replace everything after a timestamp with another video."
+        echo "For example you can replace an ending of a video with another ending."
+        echo "Usage: videoreplace <video> <cutpoint> <ending> [output]"
+        return 1
+    }
+
+    [[ -f "$input" ]] || {
+        echo "ERROR: File not found: $input"
+        return 1
+    }
+
+    [[ -f "$ending" ]] || {
+        echo "ERROR: File not found: $ending"
+        return 1
+    }
+
+    local tmp
+    tmp=$(mktemp -d) || return 1
+
+    echo "Keeping original until: $cut"
+    echo "Then appending: $ending"
+
+    ffmpeg -hide_banner -loglevel error -y -i "$input" -t "$cut" -c copy "$tmp/before.mp4" || {
+            rm -rf "$tmp"
+            return 1
+        }
+
+    local before
+    before=$(realpath "$tmp/before.mp4")
+
+    local ending_abs
+    ending_abs=$(realpath "$ending")
+
+    printf "file '%s'\nfile '%s'\n" "$before" "$ending_abs" > "$tmp/join.txt"
+
+    ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i "$tmp/join.txt" -c copy "$output"
+
+    local rc=$?
+    rm -rf "$tmp"
+
+    (( rc == 0 )) && echo "✓ Created: $output"
+    return "$rc"
+}
+
+
+# ------------------------------------------------------------
+# videoinfo
+# Show useful technical information about a video.
+#
+# Usage:
+#   videoinfo video.mp4
+# ------------------------------------------------------------
+function videoinfo() {
+    local input="$1"
+
+    [[ -z "$input" ]] && { echo "Usage: videoinfo <video>"; return 1; }
+    [[ -f "$input" ]] || { echo "ERROR: File not found: $input"; return 1; }
+
+    echo
+    echo "=== VIDEO INFO ======================================="
+    echo "File: $input"
+    echo
+
+    ffprobe -v error -show_entries format=duration,size,bit_rate:stream=index,codec_type,codec_name,width,height,r_frame_rate,sample_rate,channels -of default=noprint_wrappers=1 "$input"
+
+    echo "======================================================"
+}
 
 
 

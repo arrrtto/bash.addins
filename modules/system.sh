@@ -226,6 +226,64 @@ function datetimenow() {
 date +"%d.%m.%Y_%H.%M"
 }
 
+function mytime() {
+    local input="$*" zone timepart target_zone
+    local source_tz="" result
+
+    if [[ $# -lt 2 ]]; then
+        echo "Usage: mytime <time> <timezone>"
+        echo "Example: mytime 04:00 AM PST"
+        echo "Example: mytime 1 PM EST"
+        echo "Example: mytime 16:00 Europe/London"
+        return 1
+    fi
+
+    zone="${!#}"
+    timepart="${input% "$zone"}"
+    zone="${zone^^}"
+
+    case "$zone" in
+        EST) source_tz="EST5" ;;
+        EDT) source_tz="EST5EDT,M3.2.0/2,M11.1.0/2" ;;
+        ET)  source_tz="America/New_York" ;;
+        CST) source_tz="CST6" ;;
+        CDT) source_tz="CST6CDT,M3.2.0/2,M11.1.0/2" ;;
+        CT)  source_tz="America/Chicago" ;;
+        MST) source_tz="MST7" ;;
+        MDT) source_tz="MST7MDT,M3.2.0/2,M11.1.0/2" ;;
+        MT)  source_tz="America/Denver" ;;
+        PST) source_tz="PST8" ;;
+        PDT) source_tz="PST8PDT,M3.2.0/2,M11.1.0/2" ;;
+        PT)  source_tz="America/Los_Angeles" ;;
+        GMT|UTC) source_tz="UTC" ;;
+        CET) source_tz="CET-1" ;;
+        CEST) source_tz="CEST-2" ;;
+        EET) source_tz="EET-2" ;;
+        EEST) source_tz="EEST-3" ;;
+        *)
+            source_tz="${!#}"
+            if [[ ! -f "/usr/share/zoneinfo/$source_tz" ]]; then
+                echo "Unknown timezone: $zone" >&2
+                return 1
+            fi
+            ;;
+    esac
+
+    # Convert using today's date in the source timezone.
+    local source_date epoch
+    source_date=$(TZ="$source_tz" date +%F)
+
+    epoch=$(TZ="$source_tz" date -d "$source_date $timepart" +%s 2>/dev/null) || {
+        echo "Invalid time: $timepart" >&2
+        return 1
+    }
+
+    result=$(TZ="Europe/Tallinn" date -d "@$epoch" '+%A, %d %B %Y at %H:%M (%Z)')
+
+    printf '%s %s → %s\n' "$timepart" "$zone" "$result"
+}
+
+
 
 function timer() {
     local input="$*"
@@ -2609,3 +2667,8 @@ EOF
     echo "Error: unsupported or unhandled display manager: $dm"
     return 1
 }
+
+# Commands to boot computer directly into TTY mode or normal GUI mode
+alias lm_startgui='sudo systemctl start lightdm'
+alias lm_bootinto_tty='sudo systemctl set-default multi-user.target && echo "Now reboot."'
+alias lm_bootinto_gui='sudo systemctl set-default graphical.target'
